@@ -4,17 +4,19 @@ on:
   schedule:
     # Executa automaticamente todos os dias às 02:00 BRT (05:00 UTC)
     - cron: '0 5 * * *'
-  # Permite que o botão "Atualizar" do painel acione a esteira manualmente:
+  # Permite que o botão "Atualizar" do painel acione a esteira:
   workflow_dispatch:
-    push:
+  # Atualiza automaticamente ao salvar alterações no código:
+  push:
     branches:
       - main
     paths:
       - 'scripts/**'
       - 'template/**'
+      - '.github/workflows/**'
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -23,7 +25,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  # ---------- JOB 1: extrai os dados e gera o site ----------
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout do Repositório
@@ -33,7 +36,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          
 
       - name: Instalar Dependências
         run: |
@@ -48,14 +50,27 @@ jobs:
         run: |
           python scripts/generate_dashboard.py
 
+      - name: Validar se o HTML foi gerado
+        run: |
+          ls -la public
+          test -s public/index.html || (echo "ERRO: public/index.html não foi gerado ou está vazio" && exit 1)
+
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
 
       - name: Upload do Artefato HTML
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: 'public'
 
+  # ---------- JOB 2: publica no GitHub Pages ----------
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy no GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

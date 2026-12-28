@@ -2,8 +2,8 @@ name: Atualização Diária D-1 Dashboard SNOC
 
 on:
   schedule:
-    # Executa automaticamente todos os dias às 02:00 BRT (05:00 UTC)
-    - cron: '0 5 * * *'
+    # Executa automaticamente todos os dias às 05:00 BRT (08:00 UTC)
+    - cron: '0 8 * * *'
   # Permite que o botão "Atualizar" do painel acione a esteira:
   workflow_dispatch:
   # Atualiza automaticamente ao salvar alterações no código:

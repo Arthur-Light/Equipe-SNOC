@@ -8,9 +8,11 @@ Aplica a JQL consolidada por admissão e mapeia os atendimentos dos 21 colaborad
 
 import os
 import sys
+import time
 import json
 import re
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 import requests
 from requests.auth import HTTPBasicAuth
 
@@ -115,6 +117,40 @@ def classify_tier(motive_idx: int, queue_name: str) -> int:
 # ---------------------------------------------------------------------------
 # 3. Consulta à Nova API do Jira (/rest/api/3/search/jql)
 # ---------------------------------------------------------------------------
+MAX_JIRA_RATE_LIMIT_RETRIES = 5
+
+
+def _retry_after_seconds(response, retry_number: int) -> float:
+    retry_after = response.headers.get("Retry-After")
+    if retry_after:
+        try:
+            return max(float(retry_after), 0.0)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return max((retry_at - datetime.now(timezone.utc)).total_seconds(), 0.0)
+            except (TypeError, ValueError):
+                pass
+    return min(2 ** retry_number, 60)
+
+
+def post_jira_with_rate_limit_retry(url: str, payload: dict):
+    for retry_number in range(MAX_JIRA_RATE_LIMIT_RETRIES + 1):
+        response = requests.post(url, auth=AUTH, headers=HEADERS, json=payload, timeout=60)
+        if response.status_code != 429 or retry_number == MAX_JIRA_RATE_LIMIT_RETRIES:
+            return response
+
+        delay = _retry_after_seconds(response, retry_number)
+        print(
+            f"Jira limitou as requisições (429); nova tentativa "
+            f"{retry_number + 1}/{MAX_JIRA_RATE_LIMIT_RETRIES} em {delay:g}s.",
+            file=sys.stderr,
+        )
+        time.sleep(delay)
+
+
 def run_jql_search(jql: str, fields: list):
     """
     Executa busca paginada na nova API /rest/api/3/search/jql
@@ -133,10 +169,17 @@ def run_jql_search(jql: str, fields: list):
         if next_page_token:
             payload["nextPageToken"] = next_page_token
 
-        res = requests.post(url, auth=AUTH, headers=HEADERS, json=payload, timeout=60)
+        res = post_jira_with_rate_limit_retry(url, payload)
         
         if res.status_code != 200:
-            print(f"ERRO FATAL da API Jira (Status {res.status_code}): {res.text}", file=sys.stderr)
+            if res.status_code == 429:
+                print(
+                    f"ERRO FATAL: Jira continuou limitando as requisições após "
+                    f"{MAX_JIRA_RATE_LIMIT_RETRIES} novas tentativas: {res.text}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"ERRO FATAL da API Jira (Status {res.status_code}): {res.text}", file=sys.stderr)
             sys.exit(1)
 
         data = res.json()
